@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Call AI Service</title>
+  <style>
+    :root {
+      --bg: #070b16;
+      --card: #11182c;
+      --border: #233056;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --red: #ef4444;
+      --accent: #6366f1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #172042, var(--bg) 60%);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
+    }
+    .phone {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 22px 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .top { text-align: center; }
+    .service-name { font-size: 1.2rem; font-weight: 700; }
+    .status { font-size: 0.88rem; color: var(--muted); margin-top: 4px; }
+    .timer { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 6px; color: #34d399; }
+    .captions {
+      height: 290px;
+      overflow-y: auto;
+      background: #080c18;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .bubble {
+      max-width: 85%;
+      padding: 8px 11px;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      line-height: 1.4;
+    }
+    .bubble.caller { align-self: flex-end; background: #1e293b; }
+    .bubble.ai { align-self: flex-start; background: #312e81; }
+    .bubble.operator { align-self: flex-start; background: #064e3b; }
+    .bubble small { display: block; font-size: 0.7rem; color: var(--muted); margin-bottom: 2px; }
+    .controls { display: flex; gap: 10px; justify-content: center; }
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 14px 24px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    #callBtn { background: var(--green); color: #042f2e; flex: 1; }
+    #callBtn.active { background: var(--red); color: white; }
+    #sendNowBtn { background: var(--accent); color: white; display: none; }
+    .hint { text-align: center; font-size: 0.78rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="phone">
+    <div class="top">
+      <div class="service-name" id="serviceName">AI Service Desk</div>
+      <div class="status" id="callStatus">Tap Call AI to start speaking</div>
+      <div class="timer" id="callTimer">00:00</div>
+    </div>
+
+    <div class="captions" id="captions">
+      <div class="hint">Live Voice-to-Text captions will appear here during your call.</div>
+    </div>
+
+    <div class="controls">
+      <button id="callBtn" onclick="toggleCall()">Call AI</button>
+      <button id="muteBtn" onclick="toggleMute()" style="background:#334155;color:#f1f5f9;display:none;">Mute</button>
+      <button id="sendNowBtn" onclick="flushSpeech()">Send</button>
+    </div>
+    <div class="hint">Works 100% free over Wi-Fi / 4G &bull; Auto-detects when you finish speaking</div>
+  </div>
+
+  <script>
+    let ws = null;
+    let audioCtx = null;
+    let mediaStream = null;
+    let processor = null;
+    let isCalling = false;
+    let isAiSpeaking = false;
+    let isMuted = false;
+    let timerInterval = null;
+    let seconds = 0;
+    let currentAudio = null;
+
+    // Human-voice VAD + noise gate state
+    let speaking = false;
+    let speechBuffers = 0;
+    let silenceCount = 0;
+    let noiseFloor = 0.008;
+    let recordedChunks = [];
+    const MIN_RMS_THRESHOLD = 0.022;
+    const MIN_SPEECH_BUFFERS = 4;  // ~0.34s minimum human voice to ignore clicks/taps
+    const SILENCE_BUFFERS = 18;    // ~1.5s / ~0.85s depending on sample rate
+
+    fetch("/api/service-config").then(r => r.json()).then(d => {
+      document.getElementById("serviceName").textContent = d.active.service_name;
+    }).catch(() => {});
+
+    function addCaption(role, text) {
+      const box = document.getElementById("captions");
+      if (box.firstElementChild && box.firstElementChild.classList.contains("hint")) {
+        box.innerHTML = "";
+      }
+      const div = document.createElement("div");
+      div.className = `bubble ${role}`;
+      const label = role === "caller" ? "You (Voice → Text)" : role === "operator" ? "Operator" : "AI";
+      div.innerHTML = `<small>${label}</small>`;
+      div.appendChild(document.createTextNode(text));
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function playAiAudio(base64Mp3, fallbackText) {
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio = null;
+      }
+      isAiSpeaking = true;
+      speaking = false;
+      speechBuffers = 0;
+      recordedChunks = [];
+      document.getElementById("callStatus").textContent = "AI is speaking...";
+
+      const finishSpeaking = () => {
+        isAiSpeaking = false;
+        if (isCalling && !isMuted) {
+          document.getElementById("callStatus").textContent = "Connected — Speak anytime";
+        }
+      };
+
+      if (base64Mp3) {
+        currentAudio = new Audio("data:audio/mp3;base64," + base64Mp3);
+        currentAudio.onended = finishSpeaking;
+        currentAudio.onerror = finishSpeaking;
+        currentAudio.play().catch(finishSpeaking);
+      } else if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(fallbackText);
+        utter.onend = finishSpeaking;
+        utter.onerror = finishSpeaking;
+        window.speechSynthesis.speak(utter);
+      } else {
+        finishSpeaking();
+      }
+    }
+
+    function toggleMute() {
+      isMuted = !isMuted;
+      const btn = document.getElementById("muteBtn");
+      btn.textContent = isMuted ? "Unmute" : "Mute";
+      btn.style.background = isMuted ? "#f59e0b" : "#334155";
+      if (isMuted) {
+        speaking = false;
+        speechBuffers = 0;
+        recordedChunks = [];
+        document.getElementById("callStatus").textContent = "Mic muted";
+      } else if (isCalling && !isAiSpeaking) {
+        document.getElementById("callStatus").textContent = "Connected — Speak anytime";
+      }
+    }
+
+    function downsampleTo16kWav(chunks, inputSampleRate) {
+      const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+      const merged = new Float32Array(totalLen);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.length;
+      }
+      const ratio = inputSampleRate / 16000;
+      const outLen = Math.floor(merged.length / ratio);
+      const pcm = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const sample = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)]));
+        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      }
+      const buffer = new ArrayBuffer(44 + pcm.length * 2);
+      const view = new DataView(buffer);
+      const writeStr = (pos, s) => { for (let i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i)); };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + pcm.length * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, 16000, true);
+      view.setUint32(28, 32000, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, pcm.length * 2, true);
+      for (let i = 0; i < pcm.length; i++) view.setInt16(44 + i * 2, pcm[i], true);
+      return new Blob([buffer], { type: "audio/wav" });
+    }
+
+    function flushSpeech() {
+      if (!recordedChunks.length || speechBuffers < MIN_SPEECH_BUFFERS || !ws || ws.readyState !== WebSocket.OPEN) {
+        recordedChunks = [];
+        speaking = false;
+        speechBuffers = 0;
+        silenceCount = 0;
+        return;
+      }
+      const wavBlob = downsampleTo16kWav(recordedChunks, audioCtx.sampleRate);
+      recordedChunks = [];
+      speaking = false;
+      speechBuffers = 0;
+      silenceCount = 0;
+      document.getElementById("callStatus").textContent = "Transcribing & thinking...";
+      ws.send(wavBlob);
+    }
+
+    async function toggleCall() {
+      if (isCalling) {
+        endCall();
+        return;
+      }
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1
+          }
+        });
+      } catch (err) {
+        alert("Microphone permission is required for calling.");
+        return;
+      }
+
+      isCalling = true;
+      isMuted = false;
+      document.getElementById("callBtn").textContent = "End Call";
+      document.getElementById("callBtn").className = "active";
+      document.getElementById("muteBtn").style.display = "inline-block";
+      document.getElementById("muteBtn").textContent = "Mute";
+      document.getElementById("sendNowBtn").style.display = "inline-block";
+      document.getElementById("callStatus").textContent = "Connecting...";
+
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/ws/webcall`);
+
+      ws.onopen = async () => {
+        document.getElementById("callStatus").textContent = "Connected — Speak anytime";
+        seconds = 0;
+        timerInterval = setInterval(() => {
+          seconds++;
+          const m = String(Math.floor(seconds / 60)).padStart(2, "0");
+          const s = String(seconds % 60).padStart(2, "0");
+          document.getElementById("callTimer").textContent = `${m}:${s}`;
+        }, 1000);
+
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") await audioCtx.resume();
+        const source = audioCtx.createMediaStreamSource(mediaStream);
+
+        // Bandpass filter (120Hz - 3800Hz) to isolate human voice & cut fan/hum noise
+        const highpass = audioCtx.createBiquadFilter();
+        highpass.type = "highpass";
+        highpass.frequency.value = 120;
+        const lowpass = audioCtx.createBiquadFilter();
+        lowpass.type = "lowpass";
+        lowpass.frequency.value = 3800;
+
+        processor = audioCtx.createScriptProcessor(4096, 1, 1);
+        processor.onaudioprocess = (e) => {
+          if (!isCalling || isAiSpeaking || isMuted) return;
+          const input = e.inputBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+          const rms = Math.sqrt(sum / input.length);
+
+          // Slowly adapt noise floor during quiet moments
+          if (!speaking && rms < MIN_RMS_THRESHOLD) {
+            noiseFloor = noiseFloor * 0.95 + rms * 0.05;
+          }
+          const dynamicThreshold = Math.max(MIN_RMS_THRESHOLD, noiseFloor * 2.5);
+
+          if (rms >= dynamicThreshold) {
+            if (!speaking) {
+              speaking = true;
+              speechBuffers = 0;
+              recordedChunks = [];
+              document.getElementById("callStatus").textContent = "Listening to you...";
+            }
+            speechBuffers++;
+            silenceCount = 0;
+            recordedChunks.push(new Float32Array(input));
+          } else if (speaking) {
+            recordedChunks.push(new Float32Array(input));
+            silenceCount++;
+            if (silenceCount >= SILENCE_BUFFERS) {
+              flushSpeech();
+            }
+          }
+        };
+        source.connect(highpass);
+        highpass.connect(lowpass);
+        lowpass.connect(processor);
+        processor.connect(audioCtx.destination);
+      };
+
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
+        if (msg.type === "caller_transcript") {
+          addCaption("caller", msg.text);
+        } else if (msg.type === "ai_reply") {
+          addCaption(msg.role || "ai", msg.text);
+          playAiAudio(msg.audio_base64, msg.text);
+        } else if (msg.type === "no_speech") {
+          document.getElementById("callStatus").textContent = "Connected — Speak anytime";
+        } else if (msg.type === "error") {
+          document.getElementById("callStatus").textContent = "Error: " + msg.message;
+        }
+      };
+
+      ws.onclose = () => { if (isCalling) endCall(); };
+    }
+
+    function endCall() {
+      isCalling = false;
+      clearInterval(timerInterval);
+      if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+      if (processor) { processor.disconnect(); processor = null; }
+      if (audioCtx) { audioCtx.close(); audioCtx = null; }
+      if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+      if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+      document.getElementById("callBtn").textContent = "Call AI";
+      document.getElementById("callBtn").className = "";
+      document.getElementById("muteBtn").style.display = "none";
+      document.getElementById("sendNowBtn").style.display = "none";
+      document.getElementById("callStatus").textContent = "Call ended";
+    }
+  </script>
+</body>
+</html>

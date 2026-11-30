@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Phone Caller &amp; Live Voice-to-Text Studio</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121931;
+      --panel-2: #192242;
+      --border: #28345e;
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --accent: #6366f1;
+      --accent-2: #22d3ee;
+      --green: #10b981;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 { margin: 0; font-size: 1.15rem; font-weight: 700; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7; }
+    .badge.warn { border-color: rgba(245, 158, 11, 0.5); color: #fcd34d; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 390px 1fr;
+      gap: 18px;
+      padding: 18px 24px;
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+    @media (max-width: 960px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+      color: var(--accent-2);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin: 10px 0 4px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.88rem;
+    }
+    textarea { resize: vertical; min-height: 78px; }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 600;
+      font-size: 0.86rem;
+      background: var(--accent);
+      color: white;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+    button.green { background: var(--green); color: #042f2e; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row > * { flex: 1; }
+    .row > button { flex: 0 0 auto; }
+
+    .transcript-box {
+      height: 410px;
+      overflow-y: auto;
+      background: #080c18;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 82%;
+      padding: 9px 12px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+    }
+    .msg.caller { align-self: flex-start; background: #1e293b; border: 1px solid #334155; }
+    .msg.ai { align-self: flex-end; background: #1e1b4b; border: 1px solid #4338ca; }
+    .msg.operator { align-self: flex-end; background: #064e3b; border: 1px solid #059669; }
+    .msg .meta { font-size: 0.7rem; color: var(--muted); margin-bottom: 2px; }
+    .summary-box {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      white-space: pre-wrap;
+    }
+    .call-item {
+      padding: 10px;
+      border-radius: 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+      cursor: pointer;
+      font-size: 0.83rem;
+    }
+    .call-item:hover { border-color: var(--accent); }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI Phone Caller &amp; Live Voice-to-Text Studio</h1>
+    <div class="badges" id="statusBadges">
+      <span class="badge">Loading status...</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section>
+      <div class="card">
+        <h2>Free Mobile / Web Call Link ($0)</h2>
+        <p class="muted" style="margin-top: 0;">Open this link on any phone or browser to call your AI with live Voice &rarr; Text (no Twilio needed):</p>
+        <div class="row">
+          <input id="webCallUrl" readonly />
+          <button class="secondary" onclick="copyWebCallUrl()">Copy</button>
+          <button class="green" onclick="window.open('/call', '_blank')">Open</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Service Configuration (Any Service)</h2>
+        <label for="presetSelect">Service Template</label>
+        <select id="presetSelect" onchange="applyPreset()">
+          <option value="general_assistant">General Service Assistant</option>
+          <option value="clinic_booking">Clinic / Doctor Appointment</option>
+          <option value="customer_support">Customer Support &amp; Ticket Intake</option>
+          <option value="restaurant_reservation">Restaurant Table Reservation</option>
+        </select>
+
+        <label for="serviceName">Service Name</label>
+        <input id="serviceName" />
+
+        <label for="greeting">Opening Greeting</label>
+        <input id="greeting" />
+
+        <label for="systemPrompt">AI Instructions / System Prompt</label>
+        <textarea id="systemPrompt"></textarea>
+
+        <div class="row">
+          <div>
+            <label for="llmProvider">Free AI Brain</label>
+            <select id="llmProvider">
+              <option value="groq">Groq (Llama 3.3)</option>
+              <option value="gemini">Google Gemini</option>
+            </select>
+          </div>
+          <div>
+            <label for="ttsVoice">Free Edge TTS Voice</label>
+            <select id="ttsVoice">
+              <option value="en-US-AriaNeural">en-US-AriaNeural (US Female)</option>
+              <option value="en-US-GuyNeural">en-US-GuyNeural (US Male)</option>
+              <option value="en-IN-NeerjaNeural">en-IN-NeerjaNeural (India Female)</option>
+              <option value="en-IN-PrabhatNeural">en-IN-PrabhatNeural (India Male)</option>
+              <option value="en-GB-SoniaNeural">en-GB-SoniaNeural (UK Female)</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top: 12px;">
+          <button onclick="saveServiceConfig()" style="width: 100%;">Save Service Config</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Call History &amp; Transcripts</h2>
+        <div id="callHistoryList" class="muted">No calls recorded yet.</div>
+      </div>
+    </section>
+
+    <section>
+      <div class="card">
+        <div class="row" style="margin-bottom: 10px;">
+          <h2 style="margin: 0;">Live Voice-to-Text Transcript</h2>
+          <span class="badge" id="activeCallBadge">No active call</span>
+        </div>
+
+        <div class="transcript-box" id="transcriptBox">
+          <div class="muted">Waiting for an inbound/outbound phone call or local simulator test...</div>
+        </div>
+
+        <label for="operatorText">Live Operator Text &rarr; Voice (speak directly into active phone call)</label>
+        <div class="row">
+          <input id="operatorText" placeholder="Type text here and press Send to speak it on the phone call..." />
+          <button onclick="sendOperatorText()">Speak on Call</button>
+        </div>
+
+        <div class="summary-box" id="summaryBox" style="display: none;"></div>
+      </div>
+
+      <div class="card">
+        <h2>Local $0 Simulator (Test Without Twilio)</h2>
+        <p class="muted">Speak into your browser microphone (Voice &rarr; Text) or type a message to test your AI prompt and Edge TTS voice locally.</p>
+        <div class="row">
+          <input id="simInput" placeholder="Say or type something as a caller..." />
+          <button class="secondary" onclick="startBrowserMic()">Mic (Voice&rarr;Text)</button>
+          <button onclick="runSimulatorTurn()">Test AI + Voice</button>
+        </div>
+        <audio id="simAudio" controls style="width: 100%; margin-top: 10px; display: none;"></audio>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let presets = {};
+    let activeCallSid = null;
+    let simHistory = [];
+
+    function escapeHtml(str) {
+      const div = document.createElement("div");
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    function appendTranscriptMessage(role, text) {
+      const box = document.getElementById("transcriptBox");
+      if (box.firstElementChild && box.firstElementChild.classList.contains("muted")) {
+        box.innerHTML = "";
+      }
+      const el = document.createElement("div");
+      el.className = `msg ${role}`;
+      const label = role === "caller" ? "Caller (Voice → Text)" : role === "operator" ? "Operator (Text → Voice)" : "AI Agent";
+      el.innerHTML = `<div class="meta">${label}</div><div>${escapeHtml(text)}</div>`;
+      box.appendChild(el);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadStatus() {
+      const res = await fetch("/api/status");
+      const data = await res.json();
+      const badges = [
+        `<span class="badge ${data.groq_configured ? "ok" : "warn"}">Groq: ${data.groq_configured ? "Ready" : "Missing Key"}</span>`,
+        `<span class="badge ${data.gemini_configured ? "ok" : ""}">Gemini: ${data.gemini_configured ? "Ready" : "Optional"}</span>`,
+        `<span class="badge ok">Free WebCall: Ready</span>`,
+        `<span class="badge ${data.supabase_configured ? "ok" : ""}">Supabase: ${data.supabase_configured ? "Connected" : "Local JSON"}</span>`
+      ];
+      document.getElementById("statusBadges").innerHTML = badges.join("");
+    }
+
+    async function loadServiceConfig() {
+      const res = await fetch("/api/service-config");
+      const data = await res.json();
+      presets = data.presets;
+      const a = data.active;
+      document.getElementById("presetSelect").value = a.preset_id in presets ? a.preset_id : "general_assistant";
+      document.getElementById("serviceName").value = a.service_name;
+      document.getElementById("greeting").value = a.greeting;
+      document.getElementById("systemPrompt").value = a.system_prompt;
+      document.getElementById("llmProvider").value = a.llm_provider;
+      document.getElementById("ttsVoice").value = a.voice;
+    }
+
+    function applyPreset() {
+      const id = document.getElementById("presetSelect").value;
+      const p = presets[id];
+      if (!p) return;
+      document.getElementById("serviceName").value = p.name;
+      document.getElementById("greeting").value = p.greeting;
+      document.getElementById("systemPrompt").value = p.system_prompt;
+    }
+
+    async function saveServiceConfig() {
+      const body = {
+        preset_id: document.getElementById("presetSelect").value,
+        service_name: document.getElementById("serviceName").value,
+        greeting: document.getElementById("greeting").value,
+        system_prompt: document.getElementById("systemPrompt").value,
+        llm_provider: document.getElementById("llmProvider").value,
+        voice: document.getElementById("ttsVoice").value,
+      };
+      await fetch("/api/service-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      alert("Service configuration saved!");
+    }
+
+    async function placeOutboundCall() {
+      const to = document.getElementById("phoneInput").value.trim();
+      if (!to) return alert("Enter a phone number like +919876543210");
+      const msgEl = document.getElementById("callStatusMsg");
+      msgEl.textContent = "Dialing...";
+      const res = await fetch("/api/call/outbound", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to_number: to }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msgEl.textContent = data.detail || "Failed to place call.";
+        return;
+      }
+      msgEl.textContent = `Calling ${data.to} (SID: ${data.call_sid})`;
+    }
+
+    async function sendOperatorText() {
+      if (!activeCallSid) return alert("No active phone call right now.");
+      const input = document.getElementById("operatorText");
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      await fetch(`/api/calls/${activeCallSid}/speak`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+    }
+
+    async function loadCalls() {
+      const res = await fetch("/api/calls");
+      const data = await res.json();
+      const container = document.getElementById("callHistoryList");
+      if (!data.calls.length) {
+        container.innerHTML = `<span class="muted">No calls recorded yet.</span>`;
+        return;
+      }
+      container.innerHTML = data.calls.slice(0, 12).map(c => `
+        <div class="call-item" onclick='viewCall("${c.call_sid}")'>
+          <div><strong>${escapeHtml(c.direction.toUpperCase())}</strong> &bull; ${escapeHtml(c.caller_number || "")} &rarr; ${escapeHtml(c.callee_number || "")}</div>
+          <div class="muted">${escapeHtml(c.service_name || "")} &bull; ${escapeHtml(c.status)}</div>
+        </div>
+      `).join("");
+    }
+
+    async function viewCall(callSid) {
+      const res = await fetch(`/api/calls/${callSid}`);
+      const c = await res.json();
+      const box = document.getElementById("transcriptBox");
+      box.innerHTML = "";
+      (c.transcript || []).forEach(t => appendTranscriptMessage(t.role, t.text));
+      const sumBox = document.getElementById("summaryBox");
+      if (c.summary) {
+        sumBox.style.display = "block";
+        sumBox.textContent = "AI Call Summary:\n" + c.summary;
+      } else {
+        sumBox.style.display = "none";
+      }
+    }
+
+    async function runSimulatorTurn() {
+      const input = document.getElementById("simInput");
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      appendTranscriptMessage("caller", text);
+      const res = await fetch("/api/simulate/turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ history: simHistory, text }),
+      });
+      const data = await res.json();
+      simHistory.push({ role: "user", content: text });
+      simHistory.push({ role: "assistant", content: data.reply });
+      appendTranscriptMessage("ai", data.reply);
+      const audio = document.getElementById("simAudio");
+      audio.src = "data:audio/mp3;base64," + data.audio_base64;
+      audio.style.display = "block";
+      audio.play().catch(() => {});
+    }
+
+    function startBrowserMic() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) return alert("Your browser does not support Web SpeechRecognition. Type in the box instead.");
+      const rec = new SpeechRec();
+      rec.lang = "en-US";
+      rec.onresult = (e) => {
+        document.getElementById("simInput").value = e.results[0][0].transcript;
+        runSimulatorTurn();
+      };
+      rec.start();
+    }
+
+    function connectDashboardWs() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${proto}//${location.host}/ws/dashboard`);
+      ws.onmessage = (e) => {
+        const ev = JSON.parse(e.data);
+        if (ev.type === "call_started") {
+          activeCallSid = ev.call.call_sid;
+          document.getElementById("activeCallBadge").textContent = "Live: " + activeCallSid.slice(0, 10);
+          document.getElementById("activeCallBadge").className = "badge ok";
+          document.getElementById("transcriptBox").innerHTML = "";
+          document.getElementById("summaryBox").style.display = "none";
+          loadCalls();
+        } else if (ev.type === "transcript") {
+          appendTranscriptMessage(ev.role, ev.text);
+        } else if (ev.type === "call_ended") {
+          activeCallSid = null;
+          document.getElementById("activeCallBadge").textContent = "No active call";
+          document.getElementById("activeCallBadge").className = "badge";
+          if (ev.summary) {
+            const sumBox = document.getElementById("summaryBox");
+            sumBox.style.display = "block";
+            sumBox.textContent = "AI Call Summary:\n" + ev.summary;
+          }
+          loadCalls();
+        }
+      };
+      ws.onclose = () => setTimeout(connectDashboardWs, 2000);
+    }
+
+    loadStatus();
+    loadServiceConfig();
+    loadCalls();
+    connectDashboardWs();
+    document.getElementById("webCallUrl").value = `${location.origin}/call`;
+
+    function copyWebCallUrl() {
+      const el = document.getElementById("webCallUrl");
+      el.select();
+      navigator.clipboard.writeText(el.value);
+    }
+  </script>
+</body>
+</html>
